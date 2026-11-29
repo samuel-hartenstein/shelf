@@ -165,7 +165,7 @@
     {% if isbn %}
     <div class="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" data-testid="save-unresolved"
-                hx-post="/api/items/manual" hx-target="closest .scan-result" hx-swap="outerHTML"
+                hx-post="{{ base_path }}/api/items/manual" hx-target="closest .scan-result" hx-swap="outerHTML"
                 hx-include="#location, #scan-mode, #default-tags, #default-reading-status"
                 hx-vals='{{ {"isbn": isbn, "media_type": media_type or "book", "unresolved": "1"}|tojson }}'
                 class="px-3 py-1.5 bg-shelf-accent/20 text-shelf-accent2 rounded-lg text-xs hover:bg-shelf-accent/30 transition-colors">
@@ -243,7 +243,7 @@
         {# Owning two is one tap: a copy at the scan page's location (#location,
            skipped by htmx where the host page has none). #}
         {% if item_id %}
-        <form hx-post="/api/items/{{ item_id }}/scan-copy" hx-target="closest .scan-result" hx-swap="outerHTML"
+        <form hx-post="{{ base_path }}/api/items/{{ item_id }}/scan-copy" hx-target="closest .scan-result" hx-swap="outerHTML"
               hx-include="#location, #scan-mode" class="mt-1">
             <input type="hidden" name="code" value="{{ isbn }}">
             <button type="submit" data-testid="scan-add-copy"

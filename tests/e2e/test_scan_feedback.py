@@ -38,10 +38,10 @@ def test_save_anyway_files_the_code_tagged_unresolved(live_server, authed_page):
 
 
 def test_another_copy_adds_a_second_copy(live_server, authed_page):
-    item_id = insert_item(live_server["data_dir"], title="Feedback Duplicate", isbn="9780441013593")
+    item_id = insert_item(live_server["data_dir"], title="Feedback Duplicate", isbn="9783960935407")
     authed_page.goto(f"{live_server['url']}/scan")
     authed_page.wait_for_load_state("networkidle")
-    card = _render_card(status="duplicate", isbn="9780441013593", title="Feedback Duplicate",
+    card = _render_card(status="duplicate", isbn="9783960935407", title="Feedback Duplicate",
                         item_id=item_id, media_type="book")
     authed_page.evaluate(_INJECT, card)
 
