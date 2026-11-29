@@ -8,6 +8,19 @@ separate frontend build beyond Tailwind.
 
 Middleware, outermost first (`app/main.py`):
 
+0. **BasePathHeaders** — *installed only when `SHELF_BASE_PATH` is set*
+   (`app/base_path.py`). Shelf can sit behind a proxy that strips a URL
+   prefix; inbound paths then arrive prefix-free, so no other stage or route
+   knows about it. This stage prefixes the one channel templates and scripts
+   cannot reach: the root-relative URL in every `Location`, `HX-Redirect`,
+   `HX-Location` and `Refresh` header, including the ones the stages below
+   return themselves. An absolute URL on the request's own host — Starlette's
+   trailing-slash redirect — becomes the prefixed path. It leaves
+   protocol-relative, foreign absolute and already-prefixed values alone,
+   never decodes a value, and is pure ASGI so streamed bodies pass through
+   unbuffered. The session cookies are scoped to the sub-path, and
+   `auth.read_cookie` reads the scoped one when the host also holds a
+   same-name cookie at `/`.
 1. **SecurityHeaders** — strict CSP (no `unsafe-inline`/`unsafe-eval`, no
    third-party origins), frame/denial headers, and HSTS only when
    `request.url.scheme` is `https`.
@@ -55,9 +68,9 @@ Middleware, outermost first (`app/main.py`):
    else English. It lives in a contextvar set before `call_next`, so the
    route, its templates and the JS catalog all read the same value. The
    browser's tag is set before the skip-prefix return, so `/share/` pages,
-   which skip Auth, still follow it. All of this runs only when `SHELF_I18N`
-   is `on` (`i18n.enabled()`); otherwise every request stays English and the
-   Account dialog hides the picker, until every area is translated.
+   which skip Auth, still follow it. All of this runs unless `SHELF_I18N`
+   is an off-word (`i18n.enabled()`); then every request stays English and the
+   Account dialog hides the picker.
 4. **CSRF** — double-submit cookie; accepts an `X-CSRF-Token` header (HTMX,
    fetch) or `_csrf` form field on mutating requests.
 
@@ -211,7 +224,7 @@ tuple for upgrades, tracked in `schema_version`. Migrations are idempotent
 so an interrupted upgrade replays safely.
 
 Main tables: `items` (everything — books, discs, games; ~38 columns incl.
-`media_type`, `owned`, `reading_status`, `series_name`/`position`,
+`media_type`, `owned`, `reading_status`, `series_name`/`position`/`label`,
 `location_id`, value columns, language, external ids), `item_copies`,
 `locations`, `borrowers` + `checkouts`, `tags` (`name` unique NOCASE, plus a
 nullable `media_type` **scope**) + `item_tags`, `authors` + `item_authors`
@@ -233,6 +246,16 @@ radar, under *Background tasks*), `api_tokens` (below), and `duplicate_dismissal
 the user called *not duplicates*, stored `(min id, max id)` under a `CHECK`;
 both ids `ON DELETE CASCADE`, so a purge removes the rows and a trash keeps
 them).
+
+**The series number is two columns.** `series_position` (REAL) is the key
+every reader computes with: gap finding, the Hardcover position fallback,
+series progress. `series_label` (TEXT) holds what the user typed (`3.10`,
+`44a`) only when it differs from the number's own rendering. The invariant:
+a label is shown only while its leading number still equals
+`series_position`, so a provider that overwrites the number never has to
+clear the label — the display falls back to the number. Members sort
+naturally over the displayed text (3.9 < 3.10). `app/services/series_number.py`
+owns the rule; templates use its `series_number` filter.
 
 **`items.asin` is an inline edition identifier, nullable and deliberately
 not unique.** It holds Audible's product id, upper-cased and checked for
@@ -1330,6 +1353,21 @@ stated rather than incidental:
 
 ## Frontend
 
+**Every URL Shelf emits carries the base path; every path it receives is
+prefix-free.** With `SHELF_BASE_PATH` unset the prefix is the empty string and
+output is unchanged. Three emitters, one rule each: templates write
+`{{ base_path }}/…` (a Jinja global); scripts call `shelfUrl('/…')` from
+`static/js/shelf-url.js`, which reads `<meta name="shelf-base">` at call time
+and loads before `component-load-guard.js`; response headers are prefixed by
+the outermost request-path stage. Server-supplied path variables (`tab.path`,
+`load_more_url`, `scan_action`) stay prefix-free because they are also
+compared with inbound paths, and the template prepends the prefix.
+`make check-base-path` (in `checks-fast`) fails on a root-relative literal in
+a template or script. The service worker resolves every URL against its own
+registration scope and the manifest's URLs are relative to the manifest, so
+both are correct at any prefix; the worker's `activate` deletes only its own
+`shelf-store-*` caches, because under a sub-path the origin is shared.
+
 **The UI is translated with gettext.** English is the source language: every
 msgid is the English text and `en` has no catalog, so an unmarked or
 untranslated string renders as written. Templates mark text with
@@ -1344,9 +1382,14 @@ rendered elsewhere with `N_()`, translating them at the render site
 reads the `js` domain from base.html's `#i18n-catalog` JSON block, the same
 CSP-safe pattern as Browse's filter config. Catalogs live in
 `app/locales/<lang>/LC_MESSAGES/{messages,js}.po`; the compiled `.mo` files
-are committed so the image needs no Babel. `make i18n` extracts and compiles,
-and `make check-i18n` fails when a marked string is missing from a `.po` or a
-`.mo` is stale. Each user picks a language in the Account dialog (any role);
+are committed so the image needs no Babel. They are **generated output**: CI's
+`restamp` job recompiles them on `main`, and a pull request that carries one is
+refused, like `app.css`. `make i18n` extracts and compiles. `make check-i18n`
+fails when a marked string is missing from a `.po`, and when a `.mo` is stale,
+except on a pull-request build, where a stale `.mo` is only reported. The `.po`
+files are also written by Weblate, which proposes community translations as
+pull requests, so the writer keeps a catalog's header as found and never
+rewrites a `.po` on compile. Each user picks a language in the Account dialog (any role);
 "Automatic" stores NULL and follows the browser, and a browser that names
 no language Shelf has falls to `SHELF_DEFAULT_LANGUAGE` (else English).
 
@@ -2073,6 +2116,15 @@ as a wrong password, so timing does not enumerate accounts), short-lived
 sliding JWTs, per-IP rate limiting (and per-token on `/api/v1`), encrypted secrets,
 write-only credential fields, allow-listed image hosts for cover downloads,
 `noindex` + unguessable tokens on share links.
+
+**The URL sub-path is configuration, never request data.** `SHELF_BASE_PATH`
+is read once at startup and refused unless it is built from `A–Z a–z 0–9 . _
+~ - /` with no empty, `.` or `..` segment, because it is written into HTML
+attributes, Alpine expressions, script strings and response headers, and that
+alphabet cannot break out of any of them. A prefix taken from a header such as
+`X-Forwarded-Prefix` would hand that lever to anyone who can reach the
+container. The session and CSRF cookies are scoped to the prefix, and logout
+also clears a pair left at `/` from before the setting was turned on.
 
 **bcrypt never runs on the event loop.** Every hash and verify in a route goes
 through the thread pool, and never while a write transaction is open, so a

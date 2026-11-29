@@ -6,6 +6,244 @@ All notable changes to Shelf are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.93.0] - 2026-11-28
+
+A series number is now kept exactly as you type it. Shelf used to store it as a
+plain number, so `3.10` — the tenth book of sub-series 3 — was saved as `3.1`
+without a word, and numbers like `44a`, `3.5b` or `3.6-8` could not be stored at
+all. Now they display as typed, sort where a reader would shelve them, and
+survive CSV export and re-import. Reported by
+[@morcousw](https://github.com/morcousw) in
+[#206](https://github.com/dgahagan/shelf/issues/206).
+
+### Added
+
+- **Series numbers with letters and ranges.** The **Series #** field accepts
+  `44a`, `44b`, `3.5c` and `3.6-8`, and shows them exactly as typed on the item
+  page, the Series page, Browse, location arrange and public share pages. A
+  series number must still start with a number: Shelf uses that number to find
+  gaps and to match Hardcover's volumes, so `44a` counts as 44.
+  Text with no leading number (`Prequel`) is refused, and nothing is saved.
+- **CSV import reads more series-number headers.** Besides `series_position`,
+  a column named `series_number`, `Series #` or `series_index` (Calibre's name)
+  is read as the series number. A bare `#` column is not, because it is as
+  likely an inventory number. The Import panel now lists every column it reads.
+
+### Changed
+
+- **`3.10` stays `3.10`.** It used to be saved as `3.1`. Existing series numbers
+  are unchanged and display as before; nothing is rewritten on upgrade.
+- **Series members sort in natural order** on the Series page and in location
+  auto-order: 3.9 before 3.10, 44 before 44a before 44b, and 1.5 still between
+  1 and 2. One consequence: a decimal like `2.25` now sorts after `2.5`.
+- **Shelf's CSV export writes the series number as typed**, so `3.10` and `44a`
+  come back unchanged when the file is imported again. The archive carries it
+  too; an archive made by an older version still imports.
+- **The Series # field on the edit page is a text field.** On a phone it opens
+  the full keyboard, so letters and hyphens can be typed.
+
+### Upgrading
+
+One database migration runs on first start. It adds a column and changes no
+existing data.
+
+## [0.92.0] - 2026-11-28
+
+Shelf catalogues board games. Scan a game's barcode or search BoardGameGeek by
+title, and the game is filed with its players, play time, minimum age,
+designers and box art, with its BGG categories as tags and two new Browse
+filters. In a German, Italian or Chinese library a game takes the title on its
+local box, and the original name stays searchable. All three parts are from
+[@samuel-hartenstein](https://github.com/samuel-hartenstein), who also
+translated the new screens into German. The release also connects the Weblate
+project prepared in 0.91.0, so the interface can now be translated in the
+browser.
+
+### Added
+
+- **Board games, as a media type.** Scan a board game's barcode and
+  [GameUPC](https://gameupc.com) matches it to its
+  [BoardGameGeek](https://boardgamegeek.com) entry; a clear match is filed with
+  BGG's details, otherwise a card lists the candidates. Games without a barcode
+  are found by title search. The item page shows players, play time, minimum
+  age and a link back to BGG; the cover picker offers each printing's box art;
+  **Update from BGG** fills empty fields and a missing cover without overwriting
+  anything you set. Needs a free BGG API token (Settings → Integrations, or
+  `BGG_API_TOKEN`). A GameUPC key is optional: with one, **Auto** mode
+  recognises board-game barcodes on its own; without one, Auto makes no extra
+  request and a scan with **Board Game** selected still works.
+  Contributed by [@samuel-hartenstein](https://github.com/samuel-hartenstein) in [#203](https://github.com/dgahagan/shelf/pull/203), closing
+  [#167](https://github.com/dgahagan/shelf/issues/167).
+- **Board game categories as tags, and Players and Play time filters.** A game's
+  BGG categories, and the mechanics people choose games by (Cooperative, Solo,
+  Deck Building, …), are filed as ordinary tags in the library's language, once:
+  **Update from BGG** never re-adds a tag you removed. Browse gains **Players**
+  ("3 players" matches every game whose range includes 3) and **Play time**
+  filters, shown once the library holds a board game.
+  Contributed by [@samuel-hartenstein](https://github.com/samuel-hartenstein) in [#205](https://github.com/dgahagan/shelf/pull/205).
+- **Board game titles in the library's language.** A game is filed under the
+  title its local printings carry — Ticket to Ride becomes "Zug um Zug" in a
+  German library — and BGG's own name is kept as the item's **Original title**,
+  which Browse search matches and the edit form can change. Starter tag
+  suggestions are offered in the library's language too.
+  Contributed by [@samuel-hartenstein](https://github.com/samuel-hartenstein) in [#227](https://github.com/dgahagan/shelf/pull/227).
+- **Translate Shelf on Weblate.** Shelf's interface can now be translated in
+  the browser at [Hosted Weblate](https://hosted.weblate.org/engage/shelf-library/),
+  with no git needed. The README carries a translation-status badge and a
+  *Help translate* link.
+
+### Changed
+
+- **CI compiles the UI catalogs before running tests.** Since 0.91.0 a pull
+  request carries no `.mo` files, so its tests read `main`'s stale catalogs and
+  a test of a newly translated string failed. Contributors need do nothing.
+
+### Upgrading
+
+Migrations 58–63 add the board game columns (`bgg_id`, `min_players`,
+`max_players`, `min_age`, `original_title`) and an index. They run on start and
+change no existing row. Take a backup first, as for any release with migrations.
+
+## [0.91.0] - 2026-11-28
+
+Translating Shelf has meant opening a pull request that edits a gettext `.po`
+file and also carries the recompiled binary `.mo`. That shuts out anyone who
+knows German and not git, and it made any two translation pull requests
+conflict with each other. This release prepares the repository for community
+translation through [Weblate](https://weblate.org/): a translator edits in the
+browser, and Weblate proposes the change as an ordinary pull request. The
+Weblate project itself is connected after this release; until then, nothing
+changes for someone running Shelf. The release also brings the Settings
+Integrations tab and the Komga, RomM and Discogs cards into Italian, from
+[@vjandrea](https://github.com/vjandrea).
+
+### Added
+
+- **Italian Settings: providers, Photo Intake, Komga, RomM and Discogs.** The
+  rest of the Settings Integrations tab, with its setup guides and connection
+  messages, plus the Komga, RomM and Discogs cards, are translated into
+  Italian. Other apps' menu paths and field names stay as those apps show
+  them, so you can still find them there. German and Chinese show these cards
+  in English until they are translated. Contributed by
+  [@vjandrea](https://github.com/vjandrea) in
+  [#228](https://github.com/dgahagan/shelf/pull/228).
+
+### Changed
+
+- **For translators and contributors: commit the `.po`, never the `.mo`.** The
+  compiled catalogs are now generated output, like the stylesheet: a pull
+  request that changes one is refused, with the command to back it out, and
+  CI recompiles them on `main` after the merge. `make i18n` still compiles
+  them locally so you can see your work.
+- **Translation files keep what their translator wrote.** Updating the
+  catalogs no longer rewrites a file's header or re-dates it, so an edit made
+  in Weblate survives the next update byte for byte. Each `.po` file loses
+  its trailing blank line once.
+
+## [0.90.0] - 2026-11-28
+
+Shelf's interface has spoken German, Italian and Simplified Chinese for a
+while, but only on a server whose admin had found `SHELF_I18N=on`. Everyone
+else got English, whatever their browser asked for. The translated interface
+is now on by default: Shelf follows each browser's language, and each user can
+pick their own. The translations are community work: Italian and the
+translation machinery from [@vjandrea](https://github.com/vjandrea)
+([#161](https://github.com/dgahagan/shelf/issues/161)), Simplified Chinese from
+[@litong5969](https://github.com/litong5969), and German from
+[@samuel-hartenstein](https://github.com/samuel-hartenstein).
+
+### Changed
+
+- **The interface follows your browser's language.** A user who has not
+  picked a language, and whose browser asks for German, Italian or Simplified
+  Chinese, sees that language from the first page after the upgrade. Text not
+  yet translated shows in English. Italian is nearly complete; German and
+  Chinese still show some English, mostly in Settings. Everyone else sees no
+  change.
+- **The Account dialog always has a Language field.** Pick a language there to
+  override the browser, or **English** to stay in English whatever the browser
+  says. Automatic follows the browser.
+- **`SHELF_I18N` is now an opt-out.** It is on unless set to `off` (or `0`,
+  `false`, `no`), which keeps Shelf in English for everyone and hides the
+  Language field. An existing `SHELF_I18N=on` still works. The setting stays,
+  so a server can choose English for the whole household.
+  `SHELF_DEFAULT_LANGUAGE` no longer needs it.
+
+### Fixed
+
+- **Shared lists declare the language they are written in.** A public share
+  page followed the visitor's browser language but still told the browser it
+  was English, which misleads screen readers and browser translation. Store
+  Mode wrote Simplified Chinese as `zh_Hans`, which browsers do not recognise;
+  it is now `zh-Hans`.
+
+## [0.89.0] - 2026-11-28
+
+Scanning an item's ISBN or UPC in Move or Shelf Fill moves only its primary
+copy. Other copies stay where they are, which is what you want when two copies
+live on two shelves. But the card did not say so: for a three-copy book it read
+"Living Room → Office", and two of the three were still in the living room.
+Both cards now say when that happens.
+
+### Changed
+
+- **Move and Shelf Fill say when other copies stayed behind.** When you scan an
+  item's ISBN or UPC and the item has more than one copy, the result card adds
+  "Primary copy only — 2 other copies stayed where they are. Scan a copy's own
+  label to move it." What gets moved is unchanged. An item with one copy shows
+  the same card as before, and so does a scan of a copy's own label, which
+  already moves that exact copy.
+- **The Shelf Fill help page compares itself to Move correctly.** The old table
+  said Move, given a copy's own barcode, moves the primary copy; it moves that
+  exact copy. New rows cover an item barcode with several copies, and wishlisted
+  items. Move stays a way to relocate one thing. Shelf Fill stays the way to
+  fill a shelf in order.
+
+### Fixed
+
+- **Shelf Fill now shelves a wishlisted item it finds while adding.** In rare
+  cases, a barcode Shelf Fill did not recognise turned out, during the add, to
+  belong to an item on your wishlist. Shelf marked it owned but did not put it
+  on the shelf, so it got no location and no position. It is now shelved and
+  numbered like any other scan, and its card says it moved from your wishlist.
+
+## [0.88.0] - 2026-11-27
+
+Shelf assumed it owned the root of its host name. Behind a proxy that serves
+several apps on one host — `https://home.example/shelf/` — or behind Home
+Assistant's ingress, every link, form, script and redirect pointed at `/…` and
+left the sub-path, so the app did not work there at all. Shelf can now be
+served under a sub-path.
+
+### Added
+
+- **`SHELF_BASE_PATH` serves Shelf under a URL sub-path,** such as `/shelf`.
+  Shelf puts the prefix on every link, form, script request, cover, redirect
+  and live-progress stream it sends, and Store Mode's offline copy works under
+  it too. The proxy in front must **strip** the prefix before forwarding;
+  Shelf does not accept the unstripped form. The value may contain letters,
+  digits and `. _ ~ - /` only — anything else stops the container at startup
+  with a message naming the setting. See *Serving under a sub-path* in the
+  configuration docs, which includes an nginx example. Requested in
+  [#165](https://github.com/dgahagan/shelf/issues/165) by
+  [@FrnchFrgg](https://github.com/FrnchFrgg).
+- **The session cookie is scoped to the sub-path,** so other apps on the same
+  host never receive it. Signing out under a sub-path also clears a session
+  left at the root by the same Shelf before the setting was turned on. A
+  cookie of the same name that another app on the host sets at the root does
+  not interfere with Shelf's own.
+
+### Changed
+
+- **Nothing changes when the setting is unset.** Pages carry one new empty
+  `<meta name="shelf-base">` tag and one small script; every URL is as before.
+
+Home Assistant ingress: the setting is necessary but may not be enough on its
+own. Shelf forbids being shown inside a frame (`frame-ancestors 'none'`), and
+Home Assistant shows ingress add-ons in a frame of its own page. Opening the
+ingress URL in its own tab works. This release deliberately does not relax that
+protection; whether ingress needs it is an open question on #165.
+
 ## [0.87.0] - 2026-11-27
 
 The navigation bar had grown one tab at a time to ten, and at the narrow end
@@ -6301,6 +6539,12 @@ First public release.
   protection, encrypted credential storage, optional passphrase-encrypted
   backups, HTTPS out of the box, non-root container
 
+[0.93.0]: https://github.com/dgahagan/shelf/releases/tag/v0.93.0
+[0.92.0]: https://github.com/dgahagan/shelf/releases/tag/v0.92.0
+[0.91.0]: https://github.com/dgahagan/shelf/releases/tag/v0.91.0
+[0.90.0]: https://github.com/dgahagan/shelf/releases/tag/v0.90.0
+[0.89.0]: https://github.com/dgahagan/shelf/releases/tag/v0.89.0
+[0.88.0]: https://github.com/dgahagan/shelf/releases/tag/v0.88.0
 [0.87.0]: https://github.com/dgahagan/shelf/releases/tag/v0.87.0
 [0.86.1]: https://github.com/dgahagan/shelf/releases/tag/v0.86.1
 [0.86.0]: https://github.com/dgahagan/shelf/releases/tag/v0.86.0

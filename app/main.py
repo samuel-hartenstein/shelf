@@ -48,6 +48,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, RedirectResponse
 
 from app import browse_columns, browse_filters, i18n
+from app import config as app_config
+from app.base_path import BasePathHeadersMiddleware
 from app.config import (
     COVERS_DIR,
     CREATOR_LABELS,
@@ -58,6 +60,7 @@ from app.config import (
     status_labels,
 )
 from app.currency import CURRENCIES, format_money, get_currency
+from app.services import series_number
 from app.features import feature_enabled
 from app.nav import nav_row
 from app.services.national import SEARCH_LANGS
@@ -159,7 +162,8 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         if path in _SKIP_AUTH_PATHS or path.startswith(_SKIP_AUTH_PREFIXES):
             return await call_next(request)
 
-        cookie_token = request.cookies.get("csrf_token")
+        from app.auth import read_cookie
+        cookie_token = read_cookie(request, "csrf_token")
         if not cookie_token:
             return Response("CSRF token missing", status_code=403)
 
@@ -226,14 +230,15 @@ async def _bearer_dispatch(request: Request, call_next, header: str) -> Response
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
-        from app.auth import get_current_user, should_refresh_token, set_auth_cookie, get_user_count
+        from app.auth import get_current_user, should_refresh_token, set_auth_cookie, get_user_count, read_cookie
 
         path = request.url.path
 
         # The UI locale (app/i18n.py), set before call_next so the route and its
         # templates run in this context and read it. The browser's choice first,
         # so the skipped prefixes below (the public /share/ page) follow it too.
-        # Off (SHELF_I18N unset), nothing is set and every request stays English.
+        # Off only when SHELF_I18N is an off-word (0/off/false/no); then nothing
+        # is set and every request stays English.
         i18n_on = i18n.enabled()
         accept_language = request.headers.get("accept-language")
         if i18n_on:
@@ -283,7 +288,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if user:
             fresh_token = should_refresh_token(request, user)
             if fresh_token:
-                set_auth_cookie(request, response, fresh_token, request.cookies.get("csrf_token"))
+                set_auth_cookie(request, response, fresh_token, read_cookie(request, "csrf_token"))
 
         return response
 
@@ -693,6 +698,11 @@ app.add_middleware(CSRFMiddleware)
 app.add_middleware(AuthMiddleware)
 app.add_middleware(RateLimitMiddleware, requests_per_minute=60)
 app.add_middleware(SecurityHeadersMiddleware)
+# Outermost, and only when a sub-path is set (#165): prefixes the URL in every
+# Location / HX-Redirect / HX-Location / Refresh header, including the ones the
+# stages above return themselves. add_middleware prepends, so this line wins.
+if app_config.BASE_PATH:
+    app.add_middleware(BasePathHeadersMiddleware, base_path=app_config.BASE_PATH)
 
 # Exception handler for auth dependency responses
 from app.auth import _ResponseException
@@ -727,6 +737,8 @@ templates.env.add_extension("jinja2.ext.i18n")
 templates.env.install_gettext_callables(
     i18n.gettext, i18n.ngettext, newstyle=True, pgettext=i18n.pgettext,
 )
+# Every URL a template emits starts {{ base_path }} (#165); "" when unset.
+templates.env.globals["base_path"] = app_config.BASE_PATH
 templates.env.globals["current_locale"] = i18n.current_locale.get
 templates.env.globals["js_catalog"] = i18n.js_catalog
 templates.env.globals["language_names"] = i18n.LANGUAGE_NAMES
@@ -734,6 +746,7 @@ templates.env.globals["i18n_enabled"] = i18n.enabled
 
 templates.env.filters["strip_html"] = strip_html
 templates.env.filters["money"] = format_money
+templates.env.filters["series_number"] = series_number.for_row
 templates.env.globals["currency"] = get_currency
 templates.env.globals["currencies"] = CURRENCIES
 templates.env.globals["search_langs"] = SEARCH_LANGS

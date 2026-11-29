@@ -1406,6 +1406,15 @@ python -c "from app.services.openlibrary import USER_AGENT as U; assert 'http' i
     an edited title. When you add a key ahead of a fallback, seed a row the
     fallback cannot match.
 
+  **A mutation proves only the line the test executes.** Before reverting a
+  line to watch a test go red, confirm the walk actually reaches it — the same
+  feature often has two entry points. At #165 T13 an unwrapped
+  `htmx.ajax('GET', '/api/search?…')` in `browse.js` left the prefixed E2E
+  run green: the search box submits through its own `hx-get` attribute, and
+  `browse.js:286` runs only on filter-state restore. Mutating the
+  `store.js` data fetch, which Store Mode calls on every load, went red at
+  once. A green mutation is either a dead pin or a dead line; find out which
+  before choosing another target.
 - **Evidence:** `ce1003c`, `8ba5853`, `10caf32` (2026-08-21, issue #27). The
   queue's requeue-filter and head-of-line pins were mutation-checked the same
   way and did fail correctly (`[1,2,3,4] == [1]`, `[20.0] == [5.0]`).
@@ -1416,6 +1425,14 @@ python -c "from app.services.openlibrary import USER_AGENT as U; assert 'http' i
   folder, and **G83** is the rule they were proving.
 - **Verify:** judgement, not a grep — this one cannot be linted. When
   reviewing such a test, ask what implementation change would make it fail.
+- **Anchor the expected value outside the code under test.** A pin that
+  compares a file against the file's own earlier state passes on a writer that
+  rewrote it in an earlier step of the same test. `test_compile_writes_only_the_mo`
+  (weblate T1, `25fe62d`, 2026-11-28) first read its "before" bytes after a
+  `compile_all()` that, on the old writer, had already rewritten the `.po`;
+  the second rewrite matched because `PO-Revision-Date` has minute granularity,
+  so the pin passed on the broken shape. Building the expected bytes from the
+  committed fixture made it fail there.
 - **Status:** documented. Not a lint candidate.
 
 ## G32 — When putting a Jinja expression inside an `hx-*` attribute
@@ -1586,7 +1603,17 @@ grep -rn 'step="' app/templates/ | grep -v 'step="any"' | grep -v 'min=' \
   | grep -vE 'macro field|\{\{ step \}\}'
 ```
 
-- **Status:** documented.
+- **Sibling trap — `inputmode` on a field that takes letters.** The series
+  number left `type="number"` for `type="text"` in #206 (`44a`, `3.6-8`).
+  Giving it `inputmode="decimal"` or `"numeric"` would bring up a phone
+  keypad with no letters and no hyphen, so the values the field exists to
+  accept could not be typed. Playwright's `fill()` bypasses the keyboard, so
+  no test sees it. A numeric `inputmode` belongs only on a digits-only field
+  (`store.html`, `intake.html`, `music.html`, `scan_result.html`). Evidence:
+  plan-triage codex-R1, `abc14b63` (2026-11-28).
+- **Status:** documented. Since `abc14b63` no `series_position` input is
+  `type="number"`; the `manual_value` and `lending_overdue_days` pins above
+  still apply.
 
 ## G36 — When a test asserts a form field round-trips
 
@@ -6708,6 +6735,111 @@ python -m pytest tests/test_entrypoint.py -q -k "other_san_is_preserved or marke
 - **Status:** active. Covered for `check_workflows.py` by
   `tests/test_workflow_lint.py`. A YAML parser would close the class; the
   design keeps the lint stdlib-only, so the fixtures are the backstop.
+
+## G162 — When an E2E test waits on `navigator.serviceWorker.ready`
+
+- **Rule:** bound the wait. `Promise.race([navigator.serviceWorker.ready,
+  new Promise(r => setTimeout(() => r('not ready'), 10000))])`, then assert
+  on the value. Never await `ready` bare inside `page.evaluate`.
+- **Why:** `ready` resolves only once a worker *activates*. A worker whose
+  `install` fails (a precache URL that 404s, a script error) never activates,
+  so `ready` never settles and the test hangs until the outer timeout kills
+  the run — a hang, not a red, and it takes the rest of the session's tests
+  with it. The failure this wait exists to catch is exactly the one that
+  makes it hang.
+- **Evidence:** 2026-11-27, #165 T13 mutation pass: resolving `sw.js`'s
+  PRECACHE against the wrong base made `install` fail, and
+  `tests/e2e/test_base_path.py` hung past a 900 s `timeout` instead of
+  failing. Bounded in the same task; the mutation then failed in 21 s.
+- **Verify:** `grep -rn "serviceWorker.ready" tests/e2e/` — every hit sits
+  inside a `Promise.race` with a timer, or is the argument of
+  `wait_for_function`, which carries Playwright's own timeout
+  (`test_store_pwa.py:66`). A bare `page.evaluate` has none.
+- **Status:** active. Lint candidate (the grep above is mechanical).
+
+## G163 — When the same cookie name can exist at two paths
+
+- **Rule:** read `access_token` / `csrf_token` through `app.auth.read_cookie`,
+  never `request.cookies`. Under `SHELF_BASE_PATH` it takes the **first**
+  occurrence in the raw `Cookie` header.
+- **Why:** a browser sends the longer-path cookie first (RFC 6265 §5.4);
+  Starlette's parser keeps the **last** of a repeated name. With the session
+  scoped to the sub-path, any same-name cookie at `Path=/` — another app's on
+  the shared host, or this Shelf's from before the setting — shadowed the
+  real one: login looped back to the login page, and a foreign `csrf_token`
+  answered 403 to every POST, because the page script reads the first cookie.
+- **Evidence:** 2026-11-27, #165 diff review F1; fixed in `7d2ec4a`. The
+  unit test of the day had pinned the wrong reading as intended.
+- **Verify:** `grep -rn "request.cookies" app/` — only `read_cookie` itself.
+  A unit test with an httpx jar sends one cookie per name; set the raw
+  `Cookie` header, or use a browser (`test_foreign_root_cookie_does_not_shadow_the_session`).
+- **Status:** active. Lint candidate (the grep above is mechanical).
+
+## G164 — When an E2E test proves a URL the app builds
+
+- **Rule:** drive the control that owns the request and watch for it
+  (`page.expect_request`, or the prefix wrapper's report). A `fetch` or
+  `new EventSource` the test writes inside `page.evaluate` is setup, never
+  the assertion's subject. And observe every phase: a recorder reset after
+  a shared setup step erases what the setup requested — assert it before
+  the reset.
+- **Why:** a test that builds the URL itself passes whatever the app does;
+  a reset that follows setup makes setup's escapes invisible.
+- **Evidence:** 2026-11-27, #165 diff review: the valuation `EventSource`
+  unwrapped stayed green (claude E6), and a root-relative stylesheet in
+  `setup.html` left all nine prefixed walks green (codex M2). Both fixed in
+  `7d2ec4a`; both mutations then went red.
+- **Verify:** judgement — in a new E2E test, name the app code that builds
+  the URL under test.
+- **Status:** active.
+
+## G165 — When a test imports a package to build a fixture
+
+- **Rule:** import only what `requirements-dev.txt` (or `requirements.txt`)
+  installs. For an image, copy a file the repo already holds
+  (`static/icons/icon-192.png`); do not draw one with Pillow.
+- **Why:** the release machine's Python carries user-site packages the
+  project never declared, so the local gate passes and public CI — which
+  installs only the locks — fails. The failure surfaces after the sync
+  push, on a commit that is already public.
+- **Evidence:** 2026-11-27, 0.88.0: `tests/e2e/test_base_path.py` seeded a
+  cover with `from PIL import Image`; local E2E 419 passed, CI E2E failed
+  `ModuleNotFoundError: No module named 'PIL'` on sync `4bf4e0c`. Fixed
+  forward in `2770efb` before tagging.
+- **Verify:** `grep -rn "^\s*\(from\|import\) " tests/ | grep -v "app\|tests\|pytest\|playwright"`
+  and check each third-party name against the locks.
+- **Status:** active. Lint candidate (import names vs. the locks is mechanical).
+
+## G166 — When a test or fixture wants the English interface
+
+- **Rule:** set `SHELF_I18N=off` explicitly. Never `delenv("SHELF_I18N")` and
+  expect English: an absent or empty `SHELF_I18N` means **on**.
+- **Why:** `i18n.enabled()` inverted at the translated-interface-on-by-default
+  change: only `0`/`off`/`false`/`no` turn it off. The unit client sends no
+  `Accept-Language`, so a test that deletes the flag still renders English by
+  accident unless it also stores a `users.language` or sends the header, and
+  then it fails in a way that reads like a translation bug.
+- **Evidence:** 2026-11-28, `fda80a5`. Open PRs #205 and #227 each add
+  `test_the_ui_flag_off_keeps_english_tags`, which `delenv`s the flag to mean
+  off (plan-review codex R3); both need `SHELF_I18N=off` on rebase.
+- **Verify:** `grep -rn 'delenv("SHELF_I18N"' tests/` — each hit must expect the
+  translated (on) behaviour, or be the conftest's isolation strip.
+- **Status:** active.
+
+## G167 — When a translated standalone template owns its own `<html>` element
+
+- **Rule:** write the root as `lang="{{ current_locale()|replace('_', '-') }}"`.
+  Never hard-code `lang="en"` on a template that calls `_()`, and never drop
+  the `replace` filter (`zh_Hans` is not BCP 47; `zh-Hans` is).
+- **Why:** templates extending `base.html` inherit its root; standalone ones
+  (`login`, `setup`, `share`, `store`) do not. `/share/` skips Auth but its
+  locale is set before the skip, so it rendered Italian text under an English
+  root — wrong for screen readers and browser translation.
+- **Evidence:** 2026-11-28, `818258b` (diff review codex B1, i18n-default-on);
+  `store.html` also emitted `lang="zh_Hans"`.
+- **Verify:** `grep -rn '<html' app/templates/` — every hit uses the line above.
+- **Status:** active. Lint candidate (a template containing `_(` whose `<html`
+  line lacks `current_locale()|replace` is mechanical).
 
 ## Graveyard
 
